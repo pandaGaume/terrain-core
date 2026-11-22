@@ -148,6 +148,17 @@ export class RasterPyramid<TGrid extends IRasterGrid = IRasterGrid> {
         return () => this.stitchedListeners.delete(listener);
     }
 
+    /**
+     * Forgets the rasters whose data changed, such as those meeting an edited area, and their stitched grids: the next
+     * request of each loads it again, the others stay. Include the tiles that only touch the area: their shared edge
+     * changes too. A load under way for one of them still answers its requests, but is not kept.
+     *
+     * @returns The tiles forgotten.
+     */
+    public invalidate(affects: (address: ITileAddress) => boolean): ITileAddress[] {
+        return this.tiles.invalidate(affects);
+    }
+
     /** Stitched grid of a loaded raster tile, without loading it. */
     public stitchedGrid(address: ITileAddress): TGrid | undefined {
         return this.stitched.get(address);

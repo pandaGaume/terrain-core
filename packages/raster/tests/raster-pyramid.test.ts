@@ -10,6 +10,31 @@ function load(address: ITileAddress) {
 }
 
 describe("RasterPyramid", () => {
+    it("forgets the rasters an area change affects, with their stitched grids, and keeps the others", async () => {
+        const loads: string[] = [];
+        let version = 0;
+        const pyramid = new RasterPyramid({
+            registration: "area",
+            load: (address) => {
+                loads.push(`${address.x}/${address.y}`);
+                const base = address.x * 100 + address.y * 10 + version * 1000;
+                return Promise.resolve(createRasterGrid(2, 2, 1, new Float32Array([base, base + 1, base + 2, base + 3])));
+            },
+            maxLOD: 1,
+        });
+        await pyramid.load({ lod: 1, x: 0, y: 0 });
+        expect(loads).toHaveLength(4);
+        version = 1;
+        const forgotten = pyramid.invalidate((address) => address.x === 0);
+        expect(forgotten.map(({ x, y }) => `${x}/${y}`).sort()).toEqual(["0/0", "0/1"]);
+        expect(pyramid.stitchedGrid({ lod: 1, x: 0, y: 0 })).toBeUndefined();
+        expect(pyramid.stitchedGrid({ lod: 1, x: 1, y: 0 })).toBeDefined();
+        loads.length = 0;
+        const region = await pyramid.load({ lod: 1, x: 0, y: 0 });
+        expect(loads.sort()).toEqual(["0/0", "0/1"]);
+        expect(region!.grid.data[0]).toBeGreaterThanOrEqual(1000);
+    });
+
     it("loads a tile with its neighbours and moves its samples to the corners of its pixels", async () => {
         const loads: string[] = [];
         const pyramid = new RasterPyramid({
