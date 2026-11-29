@@ -31,6 +31,18 @@ export function cubeDemTileLoader(source: CelestialTileSource, decoder: IDemDeco
     };
 }
 
+/**
+ * Levels of the tiles that share one DEM tile: a DEM tile of `demTileCells` cells per side is drawn by `4^levels` tiles of
+ * `tileCells` cells, each at the resolution of the DEM. 0 when a tile has the cells of a DEM tile.
+ *
+ * @throws RangeError When the tiles do not divide a DEM tile into a whole number of quadrants.
+ */
+export function levelsPerDemTile(demTileCells: number, tileCells: number): number {
+    const levels = Math.log2(demTileCells / tileCells);
+    if (!Number.isInteger(levels) || levels < 0) throw new RangeError(`Tiles of ${tileCells} cells do not divide DEM tiles of ${demTileCells} cells into quadrants.`);
+    return levels;
+}
+
 /** Options of {@link cubeDemPyramid}. */
 export interface ICubeDemPyramidOptions extends Pick<IDemPyramidOptions, "cacheEntries" | "abortDelayMilliseconds" | "childHeightRanges" | "onStitched"> {
     /**
@@ -40,20 +52,32 @@ export interface ICubeDemPyramidOptions extends Pick<IDemPyramidOptions, "cacheE
      * renderer computing normals from the samples should leave it unset.
      */
     maxLOD?: number;
+    /**
+     * Cells per side of the tiles that read the pyramid, such as the grid of a terrain tile. A tile with fewer cells than a
+     * DEM tile reads the part of a DEM tile it draws at the resolution of the DEM: that DEM tile loads once and serves every
+     * tile drawing a part of it, see {@link levelsPerDemTile}. Defaults to the cells of the dataset tiles: each tile reads its
+     * own DEM tile.
+     */
+    tileCells?: number;
 }
 
 /**
  * The heights of an elevation dataset of a tile service as one surface per face of the cube. Tiles keep their shared
  * edges, and a tile the dataset does not declare reads a sub-area of the deepest tile at its place.
+ *
+ * @throws RangeError When `tileCells` does not divide the dataset tiles, or is set with generated levels.
  */
 export function cubeDemPyramid(source: CelestialTileSource, decoder: IDemDecoder, options: ICubeDemPyramidOptions = {}): DemPyramid {
-    const { maxLOD, ...rest } = options;
+    const { maxLOD, tileCells, ...rest } = options;
+    const levels = tileCells === undefined ? 0 : levelsPerDemTile(source.dataset.tileSize, tileCells);
+    const generated = maxLOD !== undefined && maxLOD > source.deepestLOD;
+    if (generated && levels > 0) throw new RangeError("Generated levels interpolate whole tiles: they cannot serve tiles drawing parts of a DEM tile.");
     return new DemPyramid({
         ...rest,
         registration: "point",
         maxLOD: source.deepestLOD,
         load: cubeDemTileLoader(source, decoder),
-        ...(maxLOD !== undefined && maxLOD > source.deepestLOD ? { generation: { maxLOD } } : { servingLevel: (address: ITileAddress) => source.servingLevel(address) }),
+        ...(generated ? { generation: { maxLOD } } : { servingLevel: (address: ITileAddress) => Math.min(source.servingLevel(address), Math.max(0, address.lod - levels)) }),
     });
 }
 

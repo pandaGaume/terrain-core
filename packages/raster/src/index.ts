@@ -1,3 +1,4 @@
+export * from "./composition";
 export * from "./drape-instances";
 export * from "./draping";
 export * from "./image";
