@@ -12,7 +12,17 @@ import {
 } from "@spacexr/tiles";
 import { describe, expect, it, vi } from "vitest";
 
-import { ChildHeightRanges, DemPyramid, cubeDemPyramid, cubeDemTileLoader, createHeightGrid, radialHeightOnRay, tileSurfaceNormal, type IDemDecoder } from "../src";
+import {
+    ChildHeightRanges,
+    DemPyramid,
+    cubeDemPyramid,
+    cubeDemTileLoader,
+    createHeightGrid,
+    levelsPerDemTile,
+    radialHeightOnRay,
+    tileSurfaceNormal,
+    type IDemDecoder,
+} from "../src";
 
 const MOON = new CubeTileSurface(ReferenceSurface.sphere(1737400));
 
@@ -67,6 +77,42 @@ describe("cube DEM tiles", () => {
         expect(fetched).toEqual(["https://tiles.example.com/1/1/0/0.png"]);
         // Heights are read at the level of the place, inside or outside the subtree.
         expect(pyramid.heightAt(0.1, 0.1, 3, 1)).toBe(7);
+    });
+
+    it("load one DEM tile once for every tile drawing a part of it", async () => {
+        const fetched: string[] = [];
+        const client = new TileHttpClient();
+        vi.spyOn(client, "fetchTile").mockImplementation(async (url: string) => {
+            fetched.push(url);
+            return { status: "ok", bytes: new Uint8Array([1]) } as never;
+        });
+        // DEM tiles of 4 cells, drawn by tiles of 1 cell: 16 tiles two levels down share one DEM tile.
+        const source = new CelestialTileSource(dataset({ tileSize: 4 }), { client });
+        const pyramid = cubeDemPyramid(
+            source,
+            decoder(() => 7, 5),
+            { tileCells: 1 }
+        );
+        const parts = Array.from({ length: 16 }, (_, index) => ({ face: 5, lod: 3, x: index % 4, y: Math.floor(index / 4) }));
+        const heights = await Promise.all(parts.map((address) => pyramid.tileHeights(address)));
+        expect(fetched).toEqual(["https://tiles.example.com/5/1/0/0.png"]);
+        expect(heights.map((tile) => tile?.demAddress)).toEqual(parts.map(() => ({ face: 5, lod: 1, x: 0, y: 0 })));
+        expect(pyramid.rasters.areaOf({ face: 5, lod: 3, x: 1, y: 2 })).toEqual({ ancestor: { face: 5, lod: 1, x: 0, y: 0 }, west: 0.25, north: 0.5, size: 0.25 });
+        // The deepest tiles read the deepest DEM at their place, at its resolution; the coarsest read the roots.
+        expect(pyramid.rasters.areaOf({ face: 5, lod: 5, x: 0, y: 0 }).ancestor.lod).toBe(3);
+        expect(pyramid.rasters.areaOf({ face: 5, lod: 1, x: 1, y: 1 }).ancestor).toEqual({ face: 5, lod: 0, x: 0, y: 0 });
+        // Beside the subtree, the dataset still stops at its own level.
+        expect(pyramid.rasters.areaOf({ face: 1, lod: 4, x: 0, y: 0 }).ancestor.lod).toBe(1);
+    });
+
+    it("reject tiles that do not divide a DEM tile into quadrants", () => {
+        const source = new CelestialTileSource(dataset({ tileSize: 4 }));
+        const heights = decoder(() => 0, 5);
+        expect(() => cubeDemPyramid(source, heights, { tileCells: 3 })).toThrow(RangeError);
+        expect(() => cubeDemPyramid(source, heights, { tileCells: 8 })).toThrow(RangeError);
+        expect(() => cubeDemPyramid(source, heights, { tileCells: 1, maxLOD: 6 })).toThrow(RangeError);
+        expect(levelsPerDemTile(256, 64)).toBe(2);
+        expect(levelsPerDemTile(256, 256)).toBe(0);
     });
 
     it("decode the tiles of a dataset with its encoding", async () => {
