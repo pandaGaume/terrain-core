@@ -33,8 +33,14 @@ export interface IDrapeInstance {
     terrain: ITileAddress;
     /** Level of the data of its terrain tile; see {@link IDrapeInstanceCutOptions.terrainDataLevel}. */
     terrainLevel: number;
-    /** Edges whose neighbour instance is one level coarser, a combination of {@link DrapeInstanceEdge} bits. */
+    /** Edges whose neighbour instance is coarser, a combination of {@link DrapeInstanceEdge} bits. */
     coarserEdges: number;
+    /**
+     * Levels between the instance and its coarser neighbour across each edge, in N, E, S, W order: 0 when the neighbour is
+     * not coarser. A balanced cut has 1 at most; a runtime-selected cut may allow more, and a renderer then joins the fine
+     * edge to the coarse one, for example by moving its vertices onto the coarse edge.
+     */
+    coarserEdgeLevels: readonly [number, number, number, number];
     /** Edges whose neighbour instances are one level finer, a combination of {@link DrapeInstanceEdge} bits. */
     finerEdges: number;
     /**
@@ -95,6 +101,7 @@ function createInstance(address: ITileAddress, terrain: ITileAddress, terrainLev
         terrain,
         terrainLevel,
         coarserEdges: 0,
+        coarserEdgeLevels: [0, 0, 0, 0],
         finerEdges: 0,
         edgeTerrain: [terrain, terrain, terrain, terrain],
         cornerTerrain: [terrain, terrain, terrain, terrain],
@@ -276,12 +283,16 @@ export class DrapeInstanceCut {
         const coarsest = (touching: readonly IDrapeInstance[]): ITileAddress =>
             touching.reduce((coarsestSoFar, other) => (other.terrainLevel < coarsestSoFar.terrainLevel ? other : coarsestSoFar), leaf).terrain;
         const edgeTerrain: ITileAddress[] = [];
+        const coarserEdgeLevels: number[] = [];
         for (const [edge, bit] of EDGES) {
             const touching = this.acrossEdge(address, edge, leaves, inner);
-            if (touching.some((other) => other.address.lod < address.lod)) leaf.coarserEdges |= bit;
+            const levels = touching.reduce((most, other) => Math.max(most, address.lod - other.address.lod), 0);
+            if (levels > 0) leaf.coarserEdges |= bit;
             if (touching.some((other) => other.address.lod > address.lod)) leaf.finerEdges |= bit;
+            coarserEdgeLevels.push(levels);
             edgeTerrain.push(coarsest(touching));
         }
+        leaf.coarserEdgeLevels = coarserEdgeLevels as unknown as IDrapeInstance["coarserEdgeLevels"];
         leaf.edgeTerrain = edgeTerrain as unknown as DrapeInstanceTerrains;
         leaf.cornerTerrain = TILE_CORNER_NEIGHBORS.map((corner) => coarsest(this.atCorner(address, corner, leaves, inner))) as unknown as DrapeInstanceTerrains;
     }

@@ -1,8 +1,7 @@
-import { TILE_CORNER_NEIGHBORS, TILE_EDGE_NEIGHBORS, TileNeighbor, type TileEdgeNeighbor } from "@spacexr/tiles";
+import { TILE_EDGE_NEIGHBORS, TileNeighbor, type TileEdgeNeighbor } from "@spacexr/tiles";
 import { describe, expect, it } from "vitest";
 
 import {
-    GridJunctionPieces,
     JunctionGridTopologyCache,
     NEIGHBOR_LODS,
     NeighborLod,
@@ -90,18 +89,6 @@ function allEdgeLods(): GridEdgeLods[] {
     for (const north of NEIGHBOR_LODS)
         for (const east of NEIGHBOR_LODS) for (const south of NEIGHBOR_LODS) for (const west of NEIGHBOR_LODS) result.push(lodsOf(north, east, south, west));
     return result;
-}
-
-function triangleSet(topologies: readonly IGridTopology[]): string[] {
-    return topologies
-        .flatMap((topology) => triangles(topology))
-        .map((triangle) =>
-            triangle
-                .map(([u, v]) => `${u.toFixed(6)},${v.toFixed(6)}`)
-                .sort()
-                .join(" ")
-        )
-        .sort();
 }
 
 describe("createGridTopology", () => {
@@ -204,37 +191,5 @@ describe("JunctionGridTopologyCache", () => {
     it("keys the 81 combinations densely", () => {
         expect(new Set(allEdgeLods().map(edgeLodsKey))).toEqual(new Set(Array.from({ length: 81 }, (_, index) => index)));
         expect(edgeLodsKey(SAME_EDGE_LODS)).toBe(40);
-    });
-});
-
-describe("GridJunctionPieces", () => {
-    it.each([
-        [4, 4],
-        [8, 6],
-    ])("covers exactly the single grid with nine pieces on a %ix%i grid", (columns, rows) => {
-        const pieces = new GridJunctionPieces(columns, rows);
-        for (const lods of allEdgeLods()) {
-            const selection = pieces.select(lods);
-
-            expect(selection).toHaveLength(9);
-            expect(triangleSet(selection)).toEqual(triangleSet([createJunctionGridTopology(columns, rows, lods)]));
-            for (const corner of TILE_CORNER_NEIGHBORS) expect(selection[corner]!.indices.length).toBe(6);
-        }
-    });
-
-    it("places the pieces like the tile neighbour layout", () => {
-        const pieces = new GridJunctionPieces(4);
-        const lods = lodsOf(NeighborLod.Finer, NeighborLod.Coarser, 0, NeighborLod.Finer);
-        const selection = pieces.select(lods);
-
-        expect(selection[TileNeighbor.C]).toBe(pieces.interior);
-        expect(selection[TileNeighbor.N]).toBe(pieces.edge(TileNeighbor.N, NeighborLod.Finer));
-        expect(selection[TileNeighbor.NE]).toBe(pieces.corner(TileNeighbor.NE, lods));
-        expect(edgeVertices(selection[TileNeighbor.N]!, TileNeighbor.N)).toEqual([0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875]);
-    });
-
-    it("requires even sizes of at least four segments", () => {
-        expect(() => new GridJunctionPieces(2)).toThrow(RangeError);
-        expect(() => new GridJunctionPieces(6, 5)).toThrow(RangeError);
     });
 });

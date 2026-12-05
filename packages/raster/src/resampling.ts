@@ -2,6 +2,7 @@
 import { TileNeighbor } from "@spacexr/tiles";
 
 import { allocateLike, type IRasterGrid } from "./raster-grid";
+import type { IResamplingMethod } from "./resampler";
 
 /**
  * Interpolation between the samples of a raster level, used to generate the levels below the deepest level of a
@@ -155,9 +156,11 @@ export function generateChildRaster<TData extends IRasterGrid["data"]>(
     neighborhood: readonly (IRasterGrid<TData> | undefined)[],
     column: number,
     row: number,
-    interpolation: RasterInterpolation,
+    interpolation: RasterInterpolation | IResamplingMethod,
     parentSamples: "lattice" | "pixels" = "lattice"
 ): IRasterGrid<TData> {
+    const interpolate = (sample: LatticeSampler, x: number, y: number): number =>
+        typeof interpolation === "string" ? interpolateLattice(sample, x, y, interpolation) : interpolation.interpolate(sample, x, y);
     const parent = neighborhood[TileNeighbor.C];
     if (!parent) throw new RangeError("The neighbourhood needs its centre tile.");
     const { width, height, channels } = parent;
@@ -167,7 +170,12 @@ export function generateChildRaster<TData extends IRasterGrid["data"]>(
         }
     }
     const data = allocateLike(parent.data, width * height * channels);
-    const cubicX = interpolation === "cubic" && width >= 2 && height >= 2 ? cubicAxis(width, column) : undefined;
+    const cubicX =
+        (interpolation === "cubic" || (typeof interpolation === "object" && "interpolation" in interpolation && interpolation.interpolation === "cubic")) &&
+        width >= 2 &&
+        height >= 2
+            ? cubicAxis(width, column)
+            : undefined;
     const cubicY = cubicX ? cubicAxis(height, row) : undefined;
     for (let channel = 0; channel < channels; channel++) {
         const stored: LatticeSampler = (x, y) => {
@@ -186,7 +194,7 @@ export function generateChildRaster<TData extends IRasterGrid["data"]>(
         else {
             for (let j = 0; j < height; j++) {
                 for (let i = 0; i < width; i++) {
-                    data[(j * width + i) * channels + channel] = interpolateLattice(sample, (column * width + i) / 2, (row * height + j) / 2, interpolation);
+                    data[(j * width + i) * channels + channel] = interpolate(sample, (column * width + i) / 2, (row * height + j) / 2);
                 }
             }
         }
