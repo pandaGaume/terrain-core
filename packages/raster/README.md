@@ -63,7 +63,7 @@ A source that exposes its registration, such as `WebTileSource` or a DEM preset,
 
 ## Draping
 
-`drapeCells` and `drapeDepth` drape a terrain tile with `4^k` raster pages, one per cell, for the mesh draping engine. `DrapeInstanceCut` computes the instances of the GPU instancing engine: the finer of the terrain and imagery cuts at each place, balanced so that edges join instances at most one level apart, with the level of the neighbours across each edge and the terrain tile whose DEM gives the heights of each edge and corner, so that instances join without cracks. See [Raster draping](https://github.com/pandaGaume/terrain-core/blob/main/docs/draping.md).
+`drapeCells` and `drapeDepth` drape a terrain tile with `4^k` raster pages, one per cell, for the mesh draping engine. `DrapeInstanceCut` computes the instances of the GPU instancing engine: the finer of the terrain and imagery cuts at each place, balanced so that edges join instances at most one level apart, with the level of the neighbours across each edge and the terrain tile whose DEM gives the heights of each edge and corner, so that instances join without cracks. It also lists, without choosing any data, the instances across each edge with the part of the edge each touches (`edgeContacts`) and the instances at each corner (`cornerContacts`): a renderer reads each shared point from the instances touching it, which stays consistent when a coarse edge has several finer neighbours. See [Raster draping](https://github.com/pandaGaume/terrain-core/blob/main/docs/draping.md).
 
 ```ts
 const cut = new DrapeInstanceCut({ holdMilliseconds: 500 });

@@ -25,6 +25,20 @@ export const DrapeInstanceEdge = {
 /** Four terrain tiles, one per edge or per corner of an instance. */
 export type DrapeInstanceTerrains = readonly [ITileAddress, ITileAddress, ITileAddress, ITileAddress];
 
+/** Instance across an edge of another, and the part of that edge it touches. */
+export interface IDrapeEdgeContact {
+    instance: IDrapeInstance;
+    /**
+     * Fractions of the edge the instance touches, from 0 to 1 along the edge: west to east on the N and S edges, north
+     * to south on the E and W edges, in the frame of the instance whose edge it is.
+     */
+    from: number;
+    to: number;
+}
+
+/** Four lists, one per edge (N, E, S, W) or per corner (NW, NE, SE, SW) of an instance. */
+export type DrapeInstanceLists<T> = readonly [readonly T[], readonly T[], readonly T[], readonly T[]];
+
 /** One instance of the shared grid: a tile of the instance cut. */
 export interface IDrapeInstance {
     /** Tile drawn by the instance. */
@@ -51,6 +65,14 @@ export interface IDrapeInstance {
     edgeTerrain: DrapeInstanceTerrains;
     /** Terrain tile whose DEM gives the height of each corner, in NW, NE, SE, SW order, chosen like `edgeTerrain`. */
     cornerTerrain: DrapeInstanceTerrains;
+    /**
+     * Instances across each edge, N, E, S, W, ordered along the edge. The cut chooses no data: a renderer reads each point
+     * of an edge from the instances touching it, so that both sides read the same heights, however many neighbours an
+     * edge has.
+     */
+    edgeContacts: DrapeInstanceLists<IDrapeEdgeContact>;
+    /** Instances touching each corner point, NW, NE, SE, SW, the instance itself included, for the same purpose. */
+    cornerContacts: DrapeInstanceLists<IDrapeInstance>;
 }
 
 export interface IDrapeInstanceCutOptions {
@@ -105,6 +127,8 @@ function createInstance(address: ITileAddress, terrain: ITileAddress, terrainLev
         finerEdges: 0,
         edgeTerrain: [terrain, terrain, terrain, terrain],
         cornerTerrain: [terrain, terrain, terrain, terrain],
+        edgeContacts: [[], [], [], []],
+        cornerContacts: [[], [], [], []],
     };
 }
 
@@ -284,6 +308,7 @@ export class DrapeInstanceCut {
             touching.reduce((coarsestSoFar, other) => (other.terrainLevel < coarsestSoFar.terrainLevel ? other : coarsestSoFar), leaf).terrain;
         const edgeTerrain: ITileAddress[] = [];
         const coarserEdgeLevels: number[] = [];
+        const edgeContacts: IDrapeEdgeContact[][] = [];
         for (const [edge, bit] of EDGES) {
             const touching = this.acrossEdge(address, edge, leaves, inner);
             const levels = touching.reduce((most, other) => Math.max(most, address.lod - other.address.lod), 0);
@@ -291,10 +316,27 @@ export class DrapeInstanceCut {
             if (touching.some((other) => other.address.lod > address.lod)) leaf.finerEdges |= bit;
             coarserEdgeLevels.push(levels);
             edgeTerrain.push(coarsest(touching));
+            edgeContacts.push(this.contactsAlong(address, edge, touching));
         }
+        const cornerContacts = TILE_CORNER_NEIGHBORS.map((corner) => [...new Set(this.atCorner(address, corner, leaves, inner))]);
         leaf.coarserEdgeLevels = coarserEdgeLevels as unknown as IDrapeInstance["coarserEdgeLevels"];
         leaf.edgeTerrain = edgeTerrain as unknown as DrapeInstanceTerrains;
-        leaf.cornerTerrain = TILE_CORNER_NEIGHBORS.map((corner) => coarsest(this.atCorner(address, corner, leaves, inner))) as unknown as DrapeInstanceTerrains;
+        leaf.cornerTerrain = cornerContacts.map(coarsest) as unknown as DrapeInstanceTerrains;
+        leaf.edgeContacts = edgeContacts as unknown as IDrapeInstance["edgeContacts"];
+        leaf.cornerContacts = cornerContacts as unknown as IDrapeInstance["cornerContacts"];
+    }
+
+    /** Part of an edge of a tile each instance across it touches, ordered along the edge in the frame of the tile. */
+    private contactsAlong(address: ITileAddress, edge: TileEdgeNeighbor, touching: readonly IDrapeInstance[]): IDrapeEdgeContact[] {
+        const alongX = edge === TileNeighbor.N || edge === TileNeighbor.S;
+        return touching
+            .map((instance) => {
+                // The area of the other instance in the frame of this one: a square, whatever its quarter turns.
+                const area = this.topology.areaIn(instance.address, address);
+                const start = alongX ? area.west : area.north;
+                return { instance, from: Math.max(0, start), to: Math.min(1, start + area.size) };
+            })
+            .sort((a, b) => a.from - b.from);
     }
 
     /** Leaves across an edge of a tile: the neighbour, a coarser leaf containing it, or the finer leaves along the edge. */
