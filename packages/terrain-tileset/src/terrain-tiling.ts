@@ -1,5 +1,5 @@
 import { type ITileAddress } from "@spacexr/3d-tiles-runtime";
-import { webMercatorSurfaceNormal } from "@spacexr/dem";
+import { levelsPerDemTile, webMercatorSurfaceNormal } from "@spacexr/dem";
 import type { GeodeticSystem, ICartesian3 } from "@spacexr/geodesy";
 import { buildGridTileGeometry, buildGridTileShape, type IGridTopology } from "@spacexr/grid";
 import { CUBE_TILE_TOPOLOGY, WebMercatorTileSurface, flatTileTopology, type CubeTileSurface, type ITileSurface, type ITileTopology } from "@spacexr/tiles";
@@ -55,6 +55,67 @@ export interface ITerrainTiling {
     demArea(address: ITileAddress, demTile: ITileAddress): ITerrainDemArea;
     /** Roots of a tiling covering a whole body: the engine then draws coarse terrain where the selection left no tile. */
     readonly coverRoots?: readonly ITileAddress[];
+    /**
+     * Ground length, in metres, of the side of a level-0 tile where its cells are largest: the equator for Web Mercator,
+     * the edge of a face for the cube. A tile of level `L` and `c` cells has cells of at most `rootSpan / (c * 2^L)`.
+     */
+    readonly rootSpan: number;
+}
+
+/** Options of {@link gridMaxLOD}. */
+export interface IGridDepthOptions {
+    /** Cells per side of a terrain grid. */
+    cells: number;
+    /** Ground size, in metres, the cells of the deepest grids reach. */
+    finestCellMeters: number;
+    /** Deepest level whose grids still meet samples of the data, where the data is finest; it is never cut. */
+    dataMaxLOD?: number;
+}
+
+/**
+ * Deepest level of the terrain grids of a body: the first level whose cells are no larger than `finestCellMeters`
+ * anywhere, from the size of the body and its projection, or deeper where the data is finer. Below the data the DEM is
+ * resampled.
+ *
+ * @throws RangeError When the cell size is not a positive distance.
+ */
+export function gridMaxLOD(tiling: Pick<ITerrainTiling, "rootSpan">, options: IGridDepthOptions): number {
+    const { cells, finestCellMeters, dataMaxLOD = 0 } = options;
+    if (!(finestCellMeters > 0) || !Number.isFinite(finestCellMeters)) throw new RangeError("finestCellMeters must be a positive distance.");
+    return Math.max(dataMaxLOD, Math.ceil(Math.log2(tiling.rootSpan / (cells * finestCellMeters))));
+}
+
+/** Options of {@link terrainDepth}. */
+export interface ITerrainDepthOptions {
+    /** Cells per side of a terrain grid. */
+    cells: number;
+    /** Cells per side of a DEM tile of the source. */
+    demTileCells: number;
+    /** Deepest DEM level of the source, where it is finest. */
+    sourceMaxLOD: number;
+    /** Ground size, in metres, the cells of the deepest grids reach: a parameter of the terrain tileset. */
+    finestCellMeters: number;
+}
+
+/** Depths of the terrain of a body; see {@link terrainDepth}. */
+export interface ITerrainDepth {
+    /** Levels between a grid and the DEM tile it draws a part of. */
+    levelsPerDemTile: number;
+    /** Deepest level of the grids. */
+    gridMaxLOD: number;
+    /** Deepest DEM level: the source, then levels resampled from it down to the deepest grids. */
+    demMaxLOD: number;
+}
+
+/**
+ * Depths of the terrain of any body: each grid draws the part of a DEM tile it covers at the resolution of the DEM, and
+ * the grids go down to `finestCellMeters`, or to the source where it is finer. The DEM below the source is resampled.
+ * Only the size of the body and its projection, through the tiling, differ from one body to another.
+ */
+export function terrainDepth(tiling: Pick<ITerrainTiling, "rootSpan">, options: ITerrainDepthOptions): ITerrainDepth {
+    const levels = levelsPerDemTile(options.demTileCells, options.cells);
+    const deepest = gridMaxLOD(tiling, { cells: options.cells, finestCellMeters: options.finestCellMeters, dataMaxLOD: options.sourceMaxLOD + levels });
+    return { levelsPerDemTile: levels, gridMaxLOD: deepest, demMaxLOD: deepest - levels };
 }
 
 /** Web Mercator tiling on an ellipsoid, without the poles. */
@@ -89,6 +150,7 @@ export function webMercatorTiling(system: GeodeticSystem): ITerrainTiling {
             const scale = 2 ** (address.lod - demTile.lod);
             return { west: address.x / scale - demTile.x, north: address.y / scale - demTile.y, size: 1 / scale, turns: 0 };
         },
+        rootSpan: 2 * Math.PI * system.ellipsoid.semiMajorAxis,
     };
 }
 
@@ -149,5 +211,7 @@ export function cubeTiling(surface: CubeTileSurface): ITerrainTiling {
         },
         demArea: (address, demTile) => CUBE_TILE_TOPOLOGY.areaIn(address, demTile),
         coverRoots: [0, 1, 2, 3, 4, 5].map((face) => ({ face, lod: 0, x: 0, y: 0 })),
+        // A face spans a quarter of a great circle along its equi-angular edges.
+        rootSpan: (Math.PI / 2) * Math.max(...surface.reference.radii),
     };
 }

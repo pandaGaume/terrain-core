@@ -105,12 +105,34 @@ describe("cube DEM tiles", () => {
         expect(pyramid.rasters.areaOf({ face: 1, lod: 4, x: 0, y: 0 }).ancestor.lod).toBe(1);
     });
 
+    it("serve tiles from the DEM tile above them on generated levels too, whatever the projection", async () => {
+        // Web pyramid of DEM tiles of 4 pixels down to level 2, generated down to 4, read by tiles of 1 cell.
+        const load = vi.fn(async () => createHeightGrid(4, 4, new Float32Array(16).fill(5)));
+        const pyramid = new DemPyramid({
+            load,
+            maxLOD: 2,
+            registration: "area",
+            generation: { maxLOD: 4 },
+            tileCells: 1,
+            demTileCells: 4,
+        });
+        expect(pyramid.levelsPerDemTile).toBe(2);
+        expect(pyramid.tileMaxLOD).toBe(6);
+        // A tile reads the DEM tile two levels up: real down to level 4, generated below.
+        expect(pyramid.rasters.areaOf({ lod: 4, x: 5, y: 6 }).ancestor).toEqual({ lod: 2, x: 1, y: 1 });
+        expect(pyramid.rasters.areaOf({ lod: 6, x: 40, y: 3 }).ancestor).toEqual({ lod: 4, x: 10, y: 0 });
+        expect(pyramid.rasters.areaOf({ lod: 1, x: 1, y: 0 }).ancestor).toEqual({ lod: 0, x: 0, y: 0 });
+        const heights = await pyramid.tileHeights({ lod: 6, x: 40, y: 3 });
+        expect(heights?.demAddress).toEqual({ lod: 4, x: 10, y: 0 });
+        expect(heights?.sampler(0.5, 0.5)).toBeCloseTo(5);
+    });
+
     it("reject tiles that do not divide a DEM tile into quadrants", () => {
         const source = new CelestialTileSource(dataset({ tileSize: 4 }));
         const heights = decoder(() => 0, 5);
         expect(() => cubeDemPyramid(source, heights, { tileCells: 3 })).toThrow(RangeError);
         expect(() => cubeDemPyramid(source, heights, { tileCells: 8 })).toThrow(RangeError);
-        expect(() => cubeDemPyramid(source, heights, { tileCells: 1, maxLOD: 6 })).toThrow(RangeError);
+        expect(() => new DemPyramid({ load: async () => undefined, maxLOD: 3, registration: "point", tileCells: 1 })).toThrow(RangeError);
         expect(levelsPerDemTile(256, 64)).toBe(2);
         expect(levelsPerDemTile(256, 256)).toBe(0);
     });

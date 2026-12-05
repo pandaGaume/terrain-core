@@ -44,7 +44,7 @@ export function levelsPerDemTile(demTileCells: number, tileCells: number): numbe
 }
 
 /** Options of {@link cubeDemPyramid}. */
-export interface ICubeDemPyramidOptions extends Pick<IDemPyramidOptions, "cacheEntries" | "abortDelayMilliseconds" | "childHeightRanges" | "onStitched"> {
+export interface ICubeDemPyramidOptions extends Pick<IDemPyramidOptions, "cacheEntries" | "abortDelayMilliseconds" | "childHeightRanges" | "onStitched" | "tileCells"> {
     /**
      * Deepest level of generated tiles, which interpolate the dataset bilinearly below its deepest level, the same everywhere.
      * Defaults to none: a tile deeper than the dataset at its place, inside or outside its subtrees, reads a sub-area of the
@@ -52,38 +52,41 @@ export interface ICubeDemPyramidOptions extends Pick<IDemPyramidOptions, "cacheE
      * renderer computing normals from the samples should leave it unset.
      */
     maxLOD?: number;
-    /**
-     * Cells per side of the tiles that read the pyramid, such as the grid of a terrain tile. A tile with fewer cells than a
-     * DEM tile reads the part of a DEM tile it draws at the resolution of the DEM: that DEM tile loads once and serves every
-     * tile drawing a part of it, see {@link levelsPerDemTile}. Defaults to the cells of the dataset tiles: each tile reads its
-     * own DEM tile.
-     */
-    tileCells?: number;
 }
 
 /**
  * The heights of an elevation dataset of a tile service as one surface per face of the cube. Tiles keep their shared
- * edges, and a tile the dataset does not declare reads a sub-area of the deepest tile at its place.
+ * edges, and a tile the dataset does not declare reads a sub-area of the deepest tile at its place. With `tileCells`, a
+ * tile reads the part of a DEM tile it draws, as on any pyramid.
  *
- * @throws RangeError When `tileCells` does not divide the dataset tiles, or is set with generated levels.
+ * @throws RangeError When `tileCells` does not divide the dataset tiles.
  */
 export function cubeDemPyramid(source: CelestialTileSource, decoder: IDemDecoder, options: ICubeDemPyramidOptions = {}): DemPyramid {
-    const { maxLOD, tileCells, ...rest } = options;
-    const levels = tileCells === undefined ? 0 : levelsPerDemTile(source.dataset.tileSize, tileCells);
+    const { maxLOD, ...rest } = options;
     const generated = maxLOD !== undefined && maxLOD > source.deepestLOD;
-    if (generated && levels > 0) throw new RangeError("Generated levels interpolate whole tiles: they cannot serve tiles drawing parts of a DEM tile.");
     return new DemPyramid({
         ...rest,
+        demTileCells: source.dataset.tileSize,
         registration: "point",
         maxLOD: source.deepestLOD,
         load: cubeDemTileLoader(source, decoder),
-        ...(generated ? { generation: { maxLOD } } : { servingLevel: (address: ITileAddress) => Math.min(source.servingLevel(address), Math.max(0, address.lod - levels)) }),
+        // Generated levels are the same everywhere; without them the depth of the dataset varies from place to place.
+        ...(generated ? { generation: { maxLOD } } : { servingLevel: (address: ITileAddress) => source.servingLevel(address) }),
     });
 }
 
 export interface IDemPyramidOptions extends Omit<IRasterPyramidOptions<IHeightGrid>, "create"> {
     /** Receives the quadrant ranges of each tile whose heights are loaded, prepared for its four children. */
     childHeightRanges?: ChildHeightRanges;
+    /**
+     * Cells per side of the tiles that read the pyramid, such as the grid of a terrain tile, with `demTileCells`. A tile
+     * with fewer cells than a DEM tile reads the part of a DEM tile it draws at the resolution of the DEM: that DEM tile
+     * loads once and serves the `4^levels` tiles drawing it, see {@link levelsPerDemTile}. Whatever the body or its
+     * projection. Defaults to a tile reading its own DEM tile.
+     */
+    tileCells?: number;
+    /** Cells per side of a DEM tile of the source. Required with `tileCells`. */
+    demTileCells?: number;
 }
 
 /** Heights of one tile, at any level: from its own DEM tile, or from a sub-area of an ancestor beyond `maxLOD`. */
@@ -125,16 +128,34 @@ export function selectSurfaceLevels(levels: readonly number[], policy: SurfaceLe
 export class DemPyramid {
     /** The underlying raster pyramid, with stitched height grids. */
     public readonly rasters: RasterPyramid<IHeightGrid>;
+    /** Levels between a tile and the DEM tile it draws a part of; 0 when each tile reads its own DEM tile. See `tileCells`. */
+    public readonly levelsPerDemTile: number;
     private readonly childHeightRanges: ChildHeightRanges | undefined;
 
+    /** @throws RangeError When `tileCells` is set without `demTileCells`, or does not divide a DEM tile into quadrants. */
     public constructor(options: IDemPyramidOptions) {
-        const { childHeightRanges, ...rasters } = options;
+        const { childHeightRanges, tileCells, demTileCells, servingLevel, ...rasters } = options;
         this.childHeightRanges = childHeightRanges;
-        this.rasters = new RasterPyramid<IHeightGrid>({ ...rasters, create: (width, height, _channels, data) => createHeightGrid(width, height, data) });
+        if (tileCells !== undefined && demTileCells === undefined) throw new RangeError("tileCells requires the demTileCells of the source.");
+        const levels = tileCells === undefined ? 0 : levelsPerDemTile(demTileCells!, tileCells);
+        this.levelsPerDemTile = levels;
+        // A tile reads the DEM tile `levels` above it, and never deeper than the data at its place.
+        const served = levels === 0 ? servingLevel : (address: ITileAddress) => Math.min(servingLevel?.(address) ?? address.lod, Math.max(0, address.lod - levels));
+        this.rasters = new RasterPyramid<IHeightGrid>({
+            ...rasters,
+            ...(served ? { servingLevel: served } : {}),
+            create: (width, height, _channels, data) => createHeightGrid(width, height, data),
+        });
     }
 
+    /** Deepest DEM level, generated levels included. */
     public get maxLOD(): number {
         return this.rasters.maxLOD;
+    }
+
+    /** Deepest level of the tiles reading the pyramid whose cells still meet DEM samples one to one. */
+    public get tileMaxLOD(): number {
+        return this.maxLOD + this.levelsPerDemTile;
     }
 
     /** Number of DEM tiles in memory, loaded or loading. */
