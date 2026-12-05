@@ -1,6 +1,6 @@
-import { TILE_CORNER_EDGES, TILE_CORNER_NEIGHBORS, TILE_EDGE_NEIGHBORS, TileNeighbor, type TileCornerNeighbor, type TileEdgeNeighbor } from "@spacexr/tiles";
+import { TILE_EDGE_NEIGHBORS, TileNeighbor, type TileEdgeNeighbor } from "@spacexr/tiles";
 
-import { NEIGHBOR_LODS, NeighborLod, SAME_EDGE_LODS, edgeLodsKey, type GridEdgeLods } from "./grid-lod";
+import { NeighborLod, SAME_EDGE_LODS, edgeLodsKey, type GridEdgeLods } from "./grid-lod";
 
 /**
  * Renderer-neutral triangle topology over a normalized tile.
@@ -23,12 +23,6 @@ export interface IGridTopology {
 /** Point on the half-cell lattice: `u = U / (2 * columns)` and `v = V / (2 * rows)`. */
 type LatticePoint = readonly [number, number];
 type Triangle = readonly [LatticePoint, LatticePoint, LatticePoint];
-
-/**
- * The nine pieces of the junction grid that cover the tile together, indexed by {@link TileNeighbor}: the interior
- * at `TileNeighbor.C`, the edge bands at `N`, `E`, `S` and `W`, and the corner pieces at `NW`, `NE`, `SE` and `SW`.
- */
-export type GridJunctionSelection = readonly IGridTopology[];
 
 function assertSegments(name: string, value: number, minimum: number): void {
     if (!Number.isInteger(value) || value < minimum) throw new RangeError(`Grid ${name} must be an integer of at least ${minimum}.`);
@@ -206,88 +200,5 @@ export class JunctionGridTopologyCache {
             this.variants.set(key, topology);
         }
         return topology;
-    }
-}
-
-/**
- * Assigns a triangle to the corner piece whose corner it touches, else to the edge band of an edge it touches, else
- * to the interior at `TileNeighbor.C`. Only triangles touching an edge change with the level of that edge.
- */
-function pieceOf(triangle: Triangle, columns: number, rows: number): TileNeighbor {
-    const right = 2 * columns;
-    const bottom = 2 * rows;
-    const has = (u: number, v: number) => triangle.some((point) => point[0] === u && point[1] === v);
-    if (has(0, 0)) return TileNeighbor.NW;
-    if (has(right, 0)) return TileNeighbor.NE;
-    if (has(right, bottom)) return TileNeighbor.SE;
-    if (has(0, bottom)) return TileNeighbor.SW;
-    if (triangle.some((point) => point[1] === 0)) return TileNeighbor.N;
-    if (triangle.some((point) => point[0] === right)) return TileNeighbor.E;
-    if (triangle.some((point) => point[1] === bottom)) return TileNeighbor.S;
-    if (triangle.some((point) => point[0] === 0)) return TileNeighbor.W;
-    return TileNeighbor.C;
-}
-
-/**
- * The junction grid split into an interior, four edge bands and four corner pieces, placed like the
- * {@link TileNeighbor} layout.
- *
- * The interior never changes. Each edge band has one variant per neighbour level and each corner piece one variant
- * per level pair of its two edges, so changing a neighbour swaps a few small pieces instead of the whole grid.
- * Drawing the pieces costs more draw calls, but they can be instanced across tiles.
- */
-export class GridJunctionPieces {
-    public readonly interior: IGridTopology;
-    private readonly edgePieces = new Map<string, IGridTopology>();
-    private readonly cornerPieces = new Map<string, IGridTopology>();
-
-    /** `columns` and `rows` must be even and at least 4, so that no triangle touches two edges away from a corner. */
-    public constructor(
-        public readonly columns: number,
-        public readonly rows: number = columns
-    ) {
-        assertSegments("columns", columns, 4);
-        assertSegments("rows", rows, 4);
-        if (columns % 2 !== 0 || rows % 2 !== 0) throw new RangeError("Grid junction pieces require even columns and rows.");
-
-        const piece = (lods: GridEdgeLods, name: TileNeighbor): IGridTopology =>
-            compact(
-                columns,
-                rows,
-                junctionTriangles(columns, rows, lods).filter((triangle) => pieceOf(triangle, columns, rows) === name)
-            );
-
-        this.interior = piece(SAME_EDGE_LODS, TileNeighbor.C);
-        for (const edge of TILE_EDGE_NEIGHBORS) {
-            for (const lod of NEIGHBOR_LODS) this.edgePieces.set(`${edge}:${lod}`, piece({ ...SAME_EDGE_LODS, [edge]: lod }, edge));
-        }
-        for (const corner of TILE_CORNER_NEIGHBORS) {
-            const [first, second] = TILE_CORNER_EDGES[corner];
-            for (const firstLod of NEIGHBOR_LODS) {
-                for (const secondLod of NEIGHBOR_LODS) {
-                    const lods = { ...SAME_EDGE_LODS, [first]: firstLod, [second]: secondLod };
-                    this.cornerPieces.set(`${corner}:${firstLod}:${secondLod}`, piece(lods, corner));
-                }
-            }
-        }
-    }
-
-    public edge(edge: TileEdgeNeighbor, lod: NeighborLod): IGridTopology {
-        return this.edgePieces.get(`${edge}:${lod}`)!;
-    }
-
-    /** Corner piece for the levels of the two edges meeting at the corner. */
-    public corner(corner: TileCornerNeighbor, lods: GridEdgeLods): IGridTopology {
-        const [first, second] = TILE_CORNER_EDGES[corner];
-        return this.cornerPieces.get(`${corner}:${lods[first]}:${lods[second]}`)!;
-    }
-
-    /** The nine pieces covering a tile whose neighbours have the given levels, indexed by {@link TileNeighbor}. */
-    public select(lods: GridEdgeLods = SAME_EDGE_LODS): GridJunctionSelection {
-        return Array.from({ length: 9 }, (_, neighbor: TileNeighbor) => {
-            if (neighbor === TileNeighbor.C) return this.interior;
-            if (neighbor in TILE_CORNER_EDGES) return this.corner(neighbor as TileCornerNeighbor, lods);
-            return this.edge(neighbor as TileEdgeNeighbor, lods[neighbor as TileEdgeNeighbor]);
-        });
     }
 }

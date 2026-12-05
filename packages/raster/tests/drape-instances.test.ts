@@ -135,6 +135,21 @@ describe("DrapeInstanceCut", () => {
         expect(byKey["6/23/20"]!.coarserEdges | byKey["6/23/20"]!.finerEdges).toBe(0);
     });
 
+    it("counts the levels to the coarser neighbour across each edge of a runtime cut", () => {
+        const cut = new DrapeInstanceCut();
+        // 5/10/10, then east of it 5/11/10 split down to level 7 along their shared edge.
+        const instances = cut.connectTerrain(tiles("5/10/10", "6/22/21", "6/23/20", "6/23/21", "7/44/40", "7/45/40", "7/44/41", "7/45/41"));
+        const byKey = Object.fromEntries(instances.map((instance) => [`${instance.address.lod}/${instance.address.x}/${instance.address.y}`, instance]));
+
+        // N, E, S, W.
+        expect(byKey["7/44/40"]!.coarserEdgeLevels).toEqual([0, 0, 0, 2]);
+        expect(byKey["7/44/40"]!.coarserEdges).toBe(DrapeInstanceEdge.W);
+        expect(byKey["7/45/41"]!.coarserEdgeLevels).toEqual([0, 1, 1, 0]);
+        expect(byKey["6/22/21"]!.coarserEdgeLevels).toEqual([0, 0, 0, 1]);
+        expect(byKey["5/10/10"]!.coarserEdgeLevels).toEqual([0, 0, 0, 0]);
+        expect(byKey["5/10/10"]!.finerEdges).toBe(DrapeInstanceEdge.E);
+    });
+
     it("reads the heights of each edge and corner from the coarsest terrain tile touching it", () => {
         const cut = new DrapeInstanceCut();
         const instances = cut.update(tiles("5/10/10", "6/22/20", "6/23/20", "6/22/21", "6/23/21"), [], 0);

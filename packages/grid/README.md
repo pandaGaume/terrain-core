@@ -30,23 +30,17 @@ const data = buildGridVertices(topology, {
 Each edge neighbour `TileNeighbor.N`, `E`, `S` and `W` receives its level relative to the tile: `NeighborLod.Coarser` (`-1`), `Same` (`0`) or `Finer` (`+1`). `gridEdgeLods` derives them from the levels of detail displayed around the tile.
 
 ```ts
-import { GridJunctionPieces, JunctionGridTopologyCache, gridEdgeLods } from "@spacexr/grid";
-import { TileNeighbor, tileNeighborAddress } from "@spacexr/tiles";
+import { JunctionGridTopologyCache, gridEdgeLods } from "@spacexr/grid";
+import { tileNeighborAddress } from "@spacexr/tiles";
 
 const lods = gridEdgeLods(tile, (edge) => displayedLodAt(tileNeighborAddress(tile, edge)));
 
 // One grid per tile: 81 variants, built on demand.
 const grids = new JunctionGridTopologyCache(16);
 const topology = grids.get(lods);
-
-// Or nine pieces indexed like the neighbour layout, which can be instanced.
-const pieces = new GridJunctionPieces(16).select(lods);
-const interior = pieces[TileNeighbor.C];
-const northBand = pieces[TileNeighbor.N];
-const northWestCorner = pieces[TileNeighbor.NW];
 ```
 
-Only one tile of a junction adapts: either the coarse tile uses `Finer`, or the fine tile uses `Coarser`. See [Terrain grids](https://github.com/pandaGaume/terrain-core/blob/main/docs/grid.md) for the triangulation rules and illustrations.
+Only one tile of a junction adapts: either the coarse tile uses `Finer`, or the fine tile uses `Coarser`. A renderer that places its vertices in a shader can instead draw one regular grid for every tile and move the edge vertices of the fine tile onto the edge of its coarser neighbour, which joins neighbours any number of levels apart. See [Terrain grids](https://github.com/pandaGaume/terrain-core/blob/main/docs/grid.md) for the triangulation rules and illustrations.
 
 ## Tile geometry
 
