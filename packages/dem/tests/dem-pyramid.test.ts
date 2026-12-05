@@ -58,6 +58,33 @@ describe("DemPyramid", () => {
         expect(pyramid.heightAt(3 / 8 + 1 / 32, 1 / 8, 3)).toBeCloseTo(1000 * (3 / 8 + 1 / 32) + 500 / 8, 2);
     });
 
+    it("generates DEM levels from the exact parent and neighbours when several tiles share one DEM tile", async () => {
+        // A smooth surface sampled at the pixel centres of 16 x 16 tiles; terrain tiles of 4 cells read DEM tiles 2 levels up.
+        const surface = (x: number, y: number) => 3000 * Math.sin(6 * Math.PI * x) * Math.cos(4 * Math.PI * y) + 2000 * y;
+        const load = (address: ITileAddress) => {
+            const count = 2 ** address.lod;
+            const heights: number[] = [];
+            for (let row = 0; row < 16; row++)
+                for (let column = 0; column < 16; column++) heights.push(surface((address.x + (column + 0.5) / 16) / count, (address.y + (row + 0.5) / 16) / count));
+            return Promise.resolve(createHeightGrid(16, 16, new Float32Array(heights)));
+        };
+        const pyramid = new DemPyramid({ registration: "area", load, maxLOD: 3, wrapX: true, tileCells: 4, demTileCells: 16, generation: { maxLOD: 6, interpolation: "cubic" } });
+        let worst = 0;
+        for (let y = 20; y < 24; y++)
+            for (let x = 20; x < 24; x++) {
+                const terrain = { lod: 8, x: x * 4, y: y * 4 };
+                await pyramid.tileHeights(terrain);
+                pyramid.retain(terrain);
+                const demTile = pyramid.rasters.areaOf(terrain).ancestor;
+                expect(demTile).toEqual({ lod: 6, x, y });
+                const grid = pyramid.rasters.stitchedGrid(demTile)!;
+                for (let j = 0; j <= 16; j++)
+                    for (let i = 0; i <= 16; i++) worst = Math.max(worst, Math.abs(grid.data[j * 17 + i]! - surface((x + i / 16) / 64, (y + j / 16) / 64)));
+            }
+        // Generated from their ancestors two levels up, the heights were thousands of metres off.
+        expect(worst).toBeLessThan(20);
+    });
+
     it("gives the same height and gradient from either side of a tile edge", async () => {
         const pyramid = new DemPyramid({ registration: "area", load: planeTile, maxLOD: 2, wrapX: true });
         expect(pyramid.heightAt(0.5, 0.25, 1)).toBeNaN();

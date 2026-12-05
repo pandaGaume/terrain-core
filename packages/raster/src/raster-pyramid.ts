@@ -1,5 +1,14 @@
 // Component: SPX-DEM-001; documentation: ../../dem/COMPONENT.md
-import { TileNeighbor, TilePyramid, parentTileAddress, tileNeighborAddress, type ITileAddress, type ITileAreaInAncestor, type ITilePyramidOptions } from "@spacexr/tiles";
+import {
+    TileNeighbor,
+    TilePyramid,
+    parentTileAddress,
+    tileAreaInAncestor,
+    tileNeighborAddress,
+    type ITileAddress,
+    type ITileAreaInAncestor,
+    type ITilePyramidOptions,
+} from "@spacexr/tiles";
 
 import type { IRasterGrid } from "./raster-grid";
 import { generateChildRaster, generatePointChildRaster, type RasterInterpolation } from "./resampling";
@@ -81,12 +90,18 @@ export class RasterPyramid<TGrid extends IRasterGrid = IRasterGrid> {
     private readonly wrapX: boolean;
     private readonly onStitched: ((changed: readonly ITileAddress[]) => void) | undefined;
     private readonly stitchedListeners = new Set<(changed: readonly ITileAddress[]) => void>();
+    /**
+     * Level of the raster serving a tile for the callers of the pyramid. The pyramid itself, generating a tile from its
+     * parent and the neighbours of its parent, reads those exact rasters, never the rasters serving them.
+     */
+    private readonly servingLevel: ((address: ITileAddress) => number) | undefined;
 
     /** @throws TypeError When the registration is missing or unknown, or when the deprecated `prestitched` disagrees with it. */
     public constructor(options: IRasterPyramidOptions<TGrid>) {
-        const { create, onStitched, generation, registration, prestitched, ...pyramid } = options;
+        const { create, onStitched, generation, registration, prestitched, servingLevel, ...pyramid } = options;
+        this.servingLevel = servingLevel;
         this.sourceMaxLOD = pyramid.maxLOD;
-        this.sparse = pyramid.servingLevel !== undefined;
+        this.sparse = servingLevel !== undefined;
         if (generation && (!Number.isInteger(generation.maxLOD) || generation.maxLOD < pyramid.maxLOD)) {
             throw new RangeError("The generated levels must reach at least the source maxLOD.");
         }
@@ -120,7 +135,9 @@ export class RasterPyramid<TGrid extends IRasterGrid = IRasterGrid> {
 
     /** The raster tile serving a tile and the part of it the tile covers. */
     public areaOf(address: ITileAddress): ITileAreaInAncestor {
-        return this.tiles.areaOf(address);
+        if (!this.servingLevel) return this.tiles.areaOf(address);
+        const level = Math.min(this.servingLevel(address), this.tiles.sourceLevel(address.lod));
+        return tileAreaInAncestor(address, address.lod - level);
     }
 
     /** Raster level sampled for a tile level: tiles beyond `maxLOD` share the deepest rasters. */
@@ -130,12 +147,12 @@ export class RasterPyramid<TGrid extends IRasterGrid = IRasterGrid> {
 
     /** Keeps the raster serving a tile, and its stitched grid, in memory until it is released; see `TilePyramid.retain`. */
     public retain(address: ITileAddress): void {
-        this.tiles.retain(address);
+        this.tiles.retain(this.areaOf(address).ancestor);
     }
 
     /** Releases a raster retained with {@link retain}. */
     public release(address: ITileAddress): void {
-        this.tiles.release(address);
+        this.tiles.release(this.areaOf(address).ancestor);
     }
 
     /**
@@ -172,8 +189,10 @@ export class RasterPyramid<TGrid extends IRasterGrid = IRasterGrid> {
      *     there.
      */
     public async load(address: ITileAddress, signal?: AbortSignal): Promise<IRasterTileRegion<TGrid> | undefined> {
-        const region = await this.tiles.load(address, signal);
-        if (!region) return undefined;
+        const area = this.areaOf(address);
+        const served = await this.tiles.load(area.ancestor, signal);
+        if (!served) return undefined;
+        const region = { ...area, address: { ...address }, content: served.content };
         const { ancestor, west, north, size } = region;
         // Evicted again while its neighbours loaded: stitch it once more.
         if (!this.stitched.has(ancestor)) this.notifyStitched(this.add(ancestor, region.content));
@@ -220,7 +239,7 @@ export class RasterPyramid<TGrid extends IRasterGrid = IRasterGrid> {
         const count = 2 ** lod;
         const column = Math.max(0, Math.min(count - 1, Math.floor(x * count)));
         const row = Math.max(0, Math.min(count - 1, Math.floor(y * count)));
-        return this.tiles.areaOf({ face, lod, x: column, y: row }).ancestor.lod;
+        return this.areaOf({ face, lod, x: column, y: row }).ancestor.lod;
     }
 
     /** Stitches a tile: tiles generated below the source hold a lattice, whatever the registration of the source. */

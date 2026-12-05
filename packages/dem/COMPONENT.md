@@ -88,6 +88,20 @@ Décisions liées : [SPX-ADR-001](../../../atmosphere-core-r1-7-1/docs/architect
 
 **Problème/cause :** relations entre donnée, sélection et géométrie insuffisamment persistantes près du code. **Décision/solution :** fiche unique pour la préparation partagée, références courtes et index fédéré. **Alternatives/contrainte :** les seuls rapports d'audit ne donnent pas le point d'entrée propriétaire; aucune duplication d'équations ou de runtime n'est autorisée. **Résultat/performance/validité :** traçabilité, sans changement de tokens fonctionnels ni nouvelle qualification physique. **Régression possible :** liens et index périmés. **Tests/preuves :** comparaison des tokens et contrôles documentaires communs. **Statut :** implémentation documentaire, vérification à consulter dans le compte rendu commun.
 
+### Génération depuis les tuiles exactes
+
+**Date/version/commit :** 5 décembre 2026, branche `fix/generated-dem` depuis `main`, [entrée d'historique](../../docs/changes/2026-12-05-generated-dem.md).
+
+- **Problème rencontré :** murs verticaux entre tuiles sur la Terre au zoom le plus profond, seulement aux niveaux DEM générés sous Mapzen (disparus avec `generatedLevels: 0`).
+- **Cause :** avec `tileCells`/`demTileCells`, `DemPyramid` passe un `servingLevel` (niveau − 2 pour 64/256) au `TilePyramid`. La génération chargeait le parent et ses huit voisins par ce même `TilePyramid.load`, qui renvoyait leurs ancêtres deux niveaux plus haut : l'interpolation lisait une autre zone.
+- **Décision/solution :** `RasterPyramid` garde `servingLevel` pour ses appelants (`areaOf`, `load`, `retain`, `release`, `sampleAt`) et ne le donne plus au `TilePyramid`; la génération (`generate`, `loadWithEdges`) lit les tuiles exactes.
+- **Alternatives étudiées :** une méthode de chargement exact dans `TilePyramid` (spacexr-tiling), écartée pour ne pas toucher un autre dépôt.
+- **Résultat obtenu :** sur une surface de test, erreur maximale des niveaux générés de 3775 m à moins de 20 m.
+- **Impact performance :** aucun chargement supplémentaire attendu; `COST_NOT_ISOLATED`.
+- **Régression possible :** une source éparse (servingLevel du dataset) dont une tuile non déclarée est générée lit désormais son parent exact au lieu de l'ancêtre servi.
+- **Tests/preuves :** `tests/dem-pyramid.test.ts`, « generates DEM levels from the exact parent and neighbours when several tiles share one DEM tile ».
+- **Statut :** `IMPLEMENTED`, non validé visuellement sur la Terre.
+
 ## F. Optimisations et compromis
 
 | Optimisation                         | Objectif                                                                       | Gain mesuré                                                           | Compromis                                                                          | Statut                                   |
@@ -111,7 +125,7 @@ Une grille Float32 à un canal représente logiquement `4 * width * height` octe
 ## H. Tests et preuves
 
 - `tests/codecs.test.ts`, `tests/dem-infos.test.ts`, `tests/dem-decoder.test.ts`, `tests/terrarium-encoder.test.ts` : encodages, grilles, données manquantes et port local/worker.
-- `tests/dem-pyramid.test.ts` : ranges des enfants, surzoom par ancêtre, niveaux générés, gradients continus et annulation du chargement.
+- `tests/dem-pyramid.test.ts` : ranges des enfants, surzoom par ancêtre, niveaux générés (y compris depuis les tuiles exactes quand plusieurs tuiles partagent une tuile DEM), gradients continus et annulation du chargement.
 - `tests/raster-registration.test.ts` : area, point, déplacement du mauvais contrat et déclaration provider.
 - `tests/mapzen-normals.test.ts` : contrat de normales et encodage associé.
 - `../raster/tests/raster-pyramid.test.ts`, `stitched-raster-grids.test.ts`, `prestitched-rasters.test.ts`, `resampling.test.ts`, `sampling.test.ts`, `png-data-decoder.test.ts` : arêtes, registration, sous-régions, interpolation et conservation des valeurs.
